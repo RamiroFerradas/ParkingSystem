@@ -3,25 +3,27 @@ import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LoginForm } from "@/app/login/login-form";
 
-const router = vi.hoisted(() => ({
-  replace: vi.fn(),
-  refresh: vi.fn(),
-  push: vi.fn(),
-}));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => router,
-}));
-
 const fetchMock = vi.hoisted(() => vi.fn());
 const fetchCalls = () => fetchMock.mock.calls.length;
 
+// La sesión cambia en el servidor, así que el formulario recarga el documento
+// en vez de navegar con el router del cliente.
+const location = vi.hoisted(() => ({ replace: vi.fn() }));
+const routerReplace = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: routerReplace, push: vi.fn(), refresh: vi.fn() }),
+}));
+
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("location", location);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  location.replace.mockReset();
+  routerReplace.mockReset();
 });
 
 function jsonResponse(body: unknown, status = 200) {
@@ -50,13 +52,13 @@ describe("LoginForm", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("posts the credentials as JSON and redirects to the dashboard on success", async () => {
+  it("posts the credentials as JSON and reloads the document on success", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
     render(<LoginForm />);
 
     await fillAndSubmit("ana@estaciona.test", "secreta123");
 
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/"));
+    await waitFor(() => expect(location.replace).toHaveBeenCalledWith("/"));
     expect(fetchCalls()).toBe(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/auth/login");
@@ -68,14 +70,14 @@ describe("LoginForm", () => {
     });
   });
 
-  it("shows the server error message and does not redirect", async () => {
+  it("shows the server error message and does not navigate", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ error: "Credenciales inválidas" }, 401));
     render(<LoginForm />);
 
     await fillAndSubmit();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Credenciales inválidas");
-    expect(router.replace).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
   });
 
   it("falls back to a generic message when the error body is not JSON", async () => {
@@ -102,7 +104,7 @@ describe("LoginForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "No se pudo conectar con el servidor. Intentá de nuevo.",
     );
-    expect(router.replace).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
   });
 
   it("disables the submit button and shows progress while the request is pending", async () => {
@@ -126,6 +128,19 @@ describe("LoginForm", () => {
     await act(async () => {
       resolveFetch?.(jsonResponse({ ok: true }));
     });
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/"));
+    await waitFor(() => expect(location.replace).toHaveBeenCalledWith("/"));
+  });
+
+  it("sigue en «Ingresando...» después de la respuesta, mientras carga la app", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    render(<LoginForm />);
+
+    await fillAndSubmit();
+    await waitFor(() => expect(location.replace).toHaveBeenCalledWith("/"));
+
+    // Entre la respuesta y la página nueva hay un tramo sin feedback si el
+    // botón vuelve a «Iniciar sesión»: el usuario no sabe si falló o no.
+    expect(screen.getByRole("button", { name: "Ingresando..." })).toBeDisabled();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

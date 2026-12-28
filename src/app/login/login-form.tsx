@@ -1,10 +1,8 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 export function LoginForm() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -25,12 +23,16 @@ export function LoginForm() {
           error?: string;
         } | null;
         setError(data?.error ?? "No se pudo iniciar sesión");
+        setPending(false);
         return;
       }
-      router.replace("/");
+      // El servidor ya emitió la cookie de sesión, así que recargo el documento
+      // entero para que el ShellGate la lea fresca. Acá NO se limpia `pending`:
+      // entre este instante y la página nueva, el botón en «Ingresando...» es la
+      // única señal de que todavía se está cargando.
+      window.location.replace("/");
     } catch {
       setError("No se pudo conectar con el servidor. Intentá de nuevo.");
-    } finally {
       setPending(false);
     }
   }

@@ -4,22 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { BranchPicker } from "@/components/shell/branch-picker";
 import type { BranchOption } from "@/components/shell/branch-pill";
 
-const router = vi.hoisted(() => ({
-  push: vi.fn(),
-  replace: vi.fn(),
-  refresh: vi.fn(),
-  back: vi.fn(),
-  forward: vi.fn(),
-  prefetch: vi.fn(),
-}));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => router,
-  usePathname: () => "/login",
-  useSearchParams: () => new URLSearchParams(),
-  redirect: vi.fn(),
-}));
-
 function response(
   body: unknown,
   init: { ok?: boolean; status?: number } = {},
@@ -39,13 +23,23 @@ const OPTIONS: BranchOption[] = [
 
 const fetchMock = vi.fn();
 
+// Cambiar de sucursal re-emite la cookie: el picker recarga el documento para
+// descartar el estado del router del cliente, que quedó de antes de elegir.
+const location = vi.hoisted(() => ({ replace: vi.fn() }));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+}));
+
 beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("location", location);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  location.replace.mockReset();
 });
 
 describe("BranchPicker", () => {
@@ -70,19 +64,14 @@ describe("BranchPicker", () => {
     expect(sur).toHaveTextContent("employee");
   });
 
-  it("selects a branch, navigates home and refreshes", async () => {
+  it("selecciona una sucursal, recarga el documento y mantiene el estado cargando", async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(response({ ok: true }));
     render(<BranchPicker options={OPTIONS} />);
 
     await user.click(screen.getByRole("button", { name: /Sucursal Sur/ }));
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/"));
-    expect(router.refresh).toHaveBeenCalledTimes(1);
-    // A successful switch must release the busy state, not leave the picker
-    // disabled until the component unmounts.
-    expect(screen.getByRole("button", { name: /Sucursal Norte/ })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /Sucursal Sur/ })).toBeEnabled();
+    await waitFor(() => expect(location.replace).toHaveBeenCalledWith("/"));
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/auth/switch-branch",
       expect.objectContaining({
@@ -90,6 +79,11 @@ describe("BranchPicker", () => {
         body: JSON.stringify({ branchId: "b2" }),
       }),
     );
+    // Hasta que la página nueva reemplace a esta, el botón en «Entrando…» es
+    // la única señal de que todavía se está cargando.
+    expect(screen.getByText("Entrando…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sucursal Norte/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Sucursal Sur/ })).toBeDisabled();
   });
 
   it("shows the pending label and disables the buttons while selecting", async () => {
@@ -108,7 +102,7 @@ describe("BranchPicker", () => {
     await act(async () => {
       resolve(response({ ok: true }));
     });
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/"));
+    await waitFor(() => expect(location.replace).toHaveBeenCalledWith("/"));
   });
 
   it("surfaces the API error and stays on the picker", async () => {
@@ -121,7 +115,7 @@ describe("BranchPicker", () => {
     expect(
       await screen.findByText("No podés entrar a esa sucursal."),
     ).toBeInTheDocument();
-    expect(router.push).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Sucursal Norte/ })).toBeEnabled();
   });
 
@@ -135,6 +129,7 @@ describe("BranchPicker", () => {
     expect(
       await screen.findByText("No se pudo seleccionar la sucursal."),
     ).toBeInTheDocument();
-    expect(router.push).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Sucursal Norte/ })).toBeEnabled();
   });
 });

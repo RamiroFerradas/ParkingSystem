@@ -1,11 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import type { BranchOption } from "./branch-pill";
 
 export function BranchPicker({ options }: { options: BranchOption[] }) {
-  const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,13 +18,17 @@ export function BranchPicker({ options }: { options: BranchOption[] }) {
       });
       if (!response.ok) {
         setError("No podés entrar a esa sucursal.");
+        setBusy(null);
         return;
       }
-      router.push("/");
-      router.refresh();
+      // La sucursal cambió en el servidor: recargo el documento entero para
+      // descartar el estado cacheado del router del cliente —que guarda el
+      // redirect al selector de antes de elegir— y que el ShellGate lea la
+      // cookie fresca. `busy` queda puesto hasta que la página nueva reemplace
+      // a esta, así no hay un tramo sin feedback.
+      window.location.replace("/");
     } catch {
       setError("No se pudo seleccionar la sucursal.");
-    } finally {
       setBusy(null);
     }
   }
